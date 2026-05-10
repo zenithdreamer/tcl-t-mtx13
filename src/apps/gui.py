@@ -11,7 +11,14 @@ import broadlink
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.decoder import decode_packet, encode_frame2, encode_from_capture_label, frame2_to_broadlink_packet, load_capture_index
+from core.decoder import (
+    command_frame1_from_state,
+    decode_packet,
+    encode_frame2,
+    encode_from_capture_label,
+    frame2_to_broadlink_packet,
+    load_capture_index,
+)
 
 
 CAPTURES_PATH = "captures/tcl_t_mtx13_ir.json"
@@ -41,6 +48,11 @@ class App:
         self.led_on = tk.BooleanVar(value=True)
         self.i_feel = tk.BooleanVar(value=False)
         self.turbo = tk.BooleanVar(value=False)
+        self.v_swing = tk.StringVar(value="NONE")
+        self.h_swing = tk.StringVar(value="NONE")
+        self.generator = tk.StringVar(value="NONE")
+        self.gentle_wind = tk.BooleanVar(value=False)
+        self.heat_8c = tk.BooleanVar(value=False)
         self.label = tk.StringVar(value="POWER_ON")
 
         self.device = None
@@ -86,6 +98,28 @@ class App:
         ttk.Checkbutton(f, text="LED ON", variable=self.led_on).grid(row=row, column=1, sticky="w")
         ttk.Checkbutton(f, text="I FEEL", variable=self.i_feel).grid(row=row, column=2, sticky="w")
         ttk.Checkbutton(f, text="TURBO", variable=self.turbo).grid(row=row, column=3, sticky="w")
+
+        row += 1
+        ttk.Label(f, text="V Swing Cmd").grid(row=row, column=0, sticky="w")
+        ttk.Combobox(
+            f,
+            textvariable=self.v_swing,
+            values=["NONE", "1", "2", "3", "4", "5", "SWING_TOP_ONLY", "SWING_BOTTOM_ONLY", "SWING_AUTO"],
+            width=18,
+        ).grid(row=row, column=1, sticky="w")
+        ttk.Label(f, text="H Swing Cmd").grid(row=row, column=2, sticky="w")
+        ttk.Combobox(
+            f,
+            textvariable=self.h_swing,
+            values=["NONE", "1", "2", "3", "4", "5", "LEFT_ONLY", "MID_ONLY", "RIGHT_ONLY", "SWING_AUTO", "SWING_INWARD_TO_CENTER"],
+            width=22,
+        ).grid(row=row, column=3, sticky="w")
+
+        row += 1
+        ttk.Label(f, text="Generator").grid(row=row, column=0, sticky="w")
+        ttk.Combobox(f, textvariable=self.generator, values=["NONE", "OFF", "L1", "L2", "L3"], width=12).grid(row=row, column=1, sticky="w")
+        ttk.Checkbutton(f, text="Gentle Wind", variable=self.gentle_wind).grid(row=row, column=2, sticky="w")
+        ttk.Checkbutton(f, text="Heat 8C", variable=self.heat_8c).grid(row=row, column=3, sticky="w")
 
         row += 1
         ttk.Button(f, text="Send Synthesized", command=self.send_synth).grid(row=row, column=0, columnspan=2, sticky="ew", pady=10)
@@ -137,9 +171,26 @@ class App:
             "i_feel": self.i_feel.get(),
             "turbo_mode": self.turbo.get(),
         }
+        v_swing = self.v_swing.get().strip().upper()
+        h_swing = self.h_swing.get().strip().upper()
+        generator = self.generator.get().strip().upper()
+        if v_swing and v_swing != "NONE":
+            state["v_swing"] = v_swing
+        if h_swing and h_swing != "NONE":
+            state["h_swing"] = h_swing
+        if generator and generator != "NONE":
+            state["generator"] = generator
+        if self.gentle_wind.get():
+            state["gentle_wind"] = True
+        if self.heat_8c.get():
+            state["heat_8c"] = True
+
         frame2 = encode_frame2(state)
-        payload = frame2_to_broadlink_packet(frame2)
+        frame1 = command_frame1_from_state(state)
+        payload = frame2_to_broadlink_packet(frame2, frame1=frame1)
         self.log(f"Synth frame2: {frame2}")
+        if frame1 is not None:
+            self.log(f"Synth frame1: {frame1}")
         self._send(payload)
 
     def send_exact(self) -> None:

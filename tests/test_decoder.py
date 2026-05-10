@@ -9,7 +9,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from core.decoder import checksum, decode_packet, encode_frame2
+from core.decoder import checksum, command_frame1_from_state, decode_packet, encode_frame2, frame2_to_broadlink_packet
 
 
 CAPTURES_PATH = REPO_ROOT / "captures" / "tcl_t_mtx13_ir.json"
@@ -205,6 +205,85 @@ class TestTclMtx13Codec(unittest.TestCase):
             with self.subTest(label=label):
                 dr = decode_packet(self.by_label[label]["packet_hex"])
                 self.assertEqual(dr.state["chill_hot_wind_command"], cmd)
+
+    def test_synthesized_packet_has_gap_and_broadlink_trailer(self) -> None:
+        frame2 = encode_frame2(
+            {
+                "mode": "COOL",
+                "temp_c": 24,
+                "fan": "AUTO",
+                "power_on": True,
+                "eco": False,
+                "led_display_on": True,
+                "i_feel": False,
+                "turbo_mode": False,
+            }
+        )
+        frame1 = command_frame1_from_state({"v_swing": "SWING_AUTO"})
+        packet = frame2_to_broadlink_packet(frame2, frame1=frame1)
+
+        self.assertEqual(packet[0], 0x26)
+        self.assertEqual(packet[1], 0x00)
+        self.assertEqual(packet[-2:], bytes([0x0D, 0x05]))
+
+        payload_len = packet[2] + (packet[3] << 8)
+        self.assertEqual(payload_len, len(packet) - 4)
+        self.assertEqual(len(packet), 464)
+
+        payload = packet[4:]
+        self.assertEqual(payload[228:230], bytes([9, 201]))
+
+    def test_synthesized_packet_shape_matches_capture_shape(self) -> None:
+        captured_row = self.by_label["V_SWING_SWING_AUTO"]
+        captured_packet = bytes.fromhex(captured_row["packet_hex"])
+        captured_decoded = decode_packet(captured_row["packet_hex"])
+
+        state = {
+            "mode": captured_decoded.state["mode"],
+            "temp_c": captured_decoded.state["temp_c"],
+            "fan": "TURBO" if captured_decoded.state["turbo_mode"] else captured_decoded.state["fan"],
+            "power_on": captured_decoded.state["power_on"],
+            "eco": captured_decoded.state["eco"],
+            "led_display_on": captured_decoded.state["led_display_on"],
+            "i_feel": captured_decoded.state["i_feel"],
+            "turbo_mode": captured_decoded.state["turbo_mode"],
+            "v_swing": "SWING_AUTO",
+        }
+        synthesized = frame2_to_broadlink_packet(encode_frame2(state), frame1=command_frame1_from_state(state))
+
+        self.assertEqual(len(synthesized), len(captured_packet))
+        self.assertEqual(synthesized[0:2], captured_packet[0:2])
+        self.assertEqual(synthesized[2:4], captured_packet[2:4])
+        self.assertEqual(synthesized[-2:], captured_packet[-2:])
+
+    def test_all_captures_match_synthesized_packet_structure(self) -> None:
+        for row in self.captures:
+            with self.subTest(label=row["label"]):
+                captured_packet = bytes.fromhex(row["packet_hex"])
+                captured_decoded = decode_packet(row["packet_hex"])
+
+                synthesized_packet = frame2_to_broadlink_packet(captured_decoded.frame2, frame1=captured_decoded.frame1)
+
+                self.assertEqual(synthesized_packet[0:2], captured_packet[0:2])
+                self.assertEqual(synthesized_packet[-2:], captured_packet[-2:])
+
+                payload_len = synthesized_packet[2] + (synthesized_packet[3] << 8)
+                self.assertEqual(payload_len, len(synthesized_packet) - 4)
+                self.assertEqual(len(synthesized_packet), 464)
+
+                payload = synthesized_packet[4:]
+                self.assertEqual(payload[228:230], bytes([9, 201]))
+
+    def test_all_captures_round_trip_via_synthesized_packet(self) -> None:
+        for row in self.captures:
+            with self.subTest(label=row["label"]):
+                captured_decoded = decode_packet(row["packet_hex"])
+                synthesized_packet = frame2_to_broadlink_packet(captured_decoded.frame2, frame1=captured_decoded.frame1)
+                round_trip = decode_packet(synthesized_packet.hex())
+
+                self.assertEqual(round_trip.frame1, captured_decoded.frame1)
+                self.assertEqual(round_trip.frame2, captured_decoded.frame2)
+                self.assertTrue(round_trip.checksum_ok)
 
 
 if __name__ == "__main__":
