@@ -212,7 +212,11 @@ def frame2_to_broadlink_packet(frame2: list[int], frame1: list[int] | None = Non
         out.extend([15, 0])
         return out
 
-    payload = bitstream(bits1) + bitstream(bits2)
+    # Broadlink captures for this remote include a long inter-frame gap and
+    # a final packet trailer (0x0D, 0x05). Without these, the indoor unit may
+    # ignore synthesized commands even if frame bytes are otherwise valid.
+    inter_frame_gap = [9, 201]
+    payload = bitstream(bits1) + inter_frame_gap + bitstream(bits2) + [13, 5]
     prefix = bytes([0x26, 0x00, len(payload) & 0xFF, (len(payload) >> 8) & 0xFF])
     return prefix + bytes(payload)
 
